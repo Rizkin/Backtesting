@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>levbt — {{ title }}</title>
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/vendor/htmx.min.js" defer></script>
+  <script src="/static/vendor/echarts.min.js" defer></script>
+</head>
+<body>
+  <aside class="nav">
+    <div class="brand">levbt</div>
+    <nav>
+      {% for label, href in nav %}
+      <a href="{{ href }}" {% if title == label %}class="active"{% endif %}>{{ label }}</a>
+      {% endfor %}
+    </nav>
+  </aside>
+  <main>
+    <div id="banner" class="banner {% if not stale and not warning %}hidden{% endif %}" data-stale-slot>
+      {% if stale %}Results DB is write-locked. Showing last snapshot.{% endif %}
+      {% if warning %}{{ warning }}{% endif %}
+    </div>
+    <h1>{{ title }}</h1>
+    {% block content %}
+    <p class="muted">Scaffold. Pages fill in after the API review gate (UI-07).</p>
+    {% endblock %}
+  </main>
+</body>
+</html>

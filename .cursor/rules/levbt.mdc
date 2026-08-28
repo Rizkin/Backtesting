@@ -1,0 +1,81 @@
+---
+description: levbt project rules — invariants, leverage mechanics, environment, repo layout
+alwaysApply: true
+---
+
+# Project: levbt — standalone research backtester for leveraged products
+# Runs on my Windows laptop. Python 3.12. NOT the VPS — nothing here deploys anywhere.
+# One task at a time from CURSOR_PLAN.md, in order. Never skip ahead.
+# The UI is a separate plan: CURSOR_PLAN_UI.md + .cursor/rules/levbt-ui.mdc.
+# Core TASK-32 (Streamlit) is superseded — do not build a UI from CURSOR_PLAN.md.
+
+## Environment (Windows-native)
+- Env/deps: `uv` only. Tasks via poethepoet: `uv run poe lint|typecheck|test|check`.
+  No Makefile, no bash-only scripts, no symlinks, no `shell=True`.
+- pathlib for every path. `encoding="utf-8"` on every open(). Process pools use spawn
+  and a `if __name__ == "__main__":` guard.
+- CLI entry point `levbt` (typer) declared in pyproject [project.scripts].
+- Dependencies stay minimal: numpy (>=2), pandas, pyarrow, duckdb, optuna, arch,
+  matplotlib, ccxt, yfinance, pydantic-settings, typer, joblib, hypothesis (tests).
+  NO pandas-ta (numpy-2-incompatible, unmaintained) and NO TA-Lib — indicators are
+  in-house on numpy/pandas. numba is optional (TASK-33 only). Any other dep → justify in
+  the PR note first.
+
+## Hard rules
+- Engine numerics: float64 (research tool; Decimal is too slow for sweeps). Quantize price
+  to tick and qty to step at fill time only. Money reported to 2 dp. Never compare floats
+  with ==; tests use tolerances.
+- Timestamps tz-aware UTC everywhere. Bar `ts` = bar OPEN time. A bar is usable only after
+  it closes.
+- NO LOOKAHEAD: signals are computed on closed bars and executed at the NEXT bar's open by
+  default. `fill_at="close"` exists but tags the run `optimistic=True`. Higher-timeframe
+  columns are shifted so a 1h bar is visible only after its close.
+- Pessimistic intrabar resolution: stop and target both touchable in one bar → stop fills.
+  Bar gaps through a stop → fill at the open (worse), not at the stop. Bar opens beyond the
+  liquidation price → liquidation, not the stop. Never resolve ambiguity in the strategy's
+  favour.
+- Costs are never off: fees, slippage and funding apply in every run — backtests, every
+  optimization trial, every Monte Carlo path. A metrics table without cost lines is a bug.
+- Reproducibility: every run persists config hash, strategy source hash, data snapshot id,
+  seed and git sha. Same inputs → byte-identical outputs (tested).
+- Results live ONLY in DuckDB (`config.results_db`, default `./results/levbt.duckdb`).
+  Report files are derived from DuckDB, never a source of truth.
+- Data: never silently fill gaps. Gaps go to `data_quality`; runs over gappy ranges carry
+  a warning flag in RunMeta.flags.
+- Tests never touch the network. Providers are tested on recorded fixtures in
+  tests/fixtures/. Engine invariants get hypothesis property tests.
+- Never edit a user strategy's rules to "make it work". Never weaken a test or loosen a
+  tolerance to pass. If something seems wrong, stop and say so.
+- `src/levbt/contracts/` is FROZEN after TASK-02. Need a change → stop and ask.
+- Secrets (paid data API keys) come from env/.env only — never in code, fixtures, DuckDB
+  or git.
+
+## Leverage mechanics (encode exactly; values in config, never hardcoded)
+- Product types: PERP (margin, funding, liquidation), LEVERAGED_ETF (daily-reset L×,
+  expense ratio, no liquidation), FUTURES_MARGIN (margin, roll cost, no funding —
+  TASK-34 only), SPOT.
+- PERP defaults: leverage 10x, hard cap 20x, ISOLATED margin. Fees maker 2 bps / taker
+  5 bps. Slippage default 1 bp (models: fixed bps | bps + half-spread | volume impact).
+  Funding at each funding timestamp from stored history; positive rate → longs pay.
+  Missing funding history for a range → rate 0 + warning flag, never an invented rate.
+- Liquidation (isolated): liq price from initial margin, maintenance-margin rate and
+  maintenance amount per notional tier (Binance leverageBracket in the instrument catalog;
+  fallback tier table in config). Liquidation fee applied; position closed at liq price;
+  isolated margin lost. Cross margin: TASK-34 only.
+- Stops and liquidation trigger on MARK price bars when stored; else last price with
+  `mark_proxy=True` on the run.
+- Position size = min(sizing rule, leverage_cap × equity ÷ price), quantized, ≥ min_notional.
+  A violation is a logged rejection — never a silent clip.
+
+## Repo layout
+Source (package `levbt`, src layout):
+  src/levbt/{contracts (frozen after T02), config, data/{providers,store,quality},
+  indicators, strategy, engine/{products,exits,sizing,fills,run}, metrics, results, opt,
+  walkforward, regime, scenarios, mc, report, cli, ui, obs}
+  scripts/ · tests/{unit,property,fixtures,integration}
+Runtime artifacts (repo root, gitignored with anchored patterns, NOT packages, paths
+always resolved via config):
+  /data/  (parquet + market.duckdb) · /results/ (levbt.duckdb) · /reports/ · /jobs/ (SQLite telemetry)
+Never confuse `src/levbt/data` (code) with `/data` (artifacts).
+The UI (`levbt.ui`) is a client of the results DB, not part of the engine. It never writes
+DuckDB and never computes a metric. See CURSOR_PLAN_UI.md.

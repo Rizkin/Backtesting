@@ -1,0 +1,51 @@
+---
+description: levbt UI layer rules — local monitoring service; read-only over results, launcher for jobs
+globs: ["src/levbt/ui/**", "src/levbt/obs/**"]
+alwaysApply: false
+---
+
+# levbt UI — local monitoring + control surface
+# Same repo, same uv env, package `levbt.ui`. Plan: CURSOR_PLAN_UI.md, one task per session.
+# The core rules in levbt.mdc still apply. Where they conflict, levbt.mdc wins.
+
+## What this layer is
+- A local FastAPI service + server-rendered pages that (a) READ results from DuckDB and
+  (b) LAUNCH and SUPERVISE `levbt` CLI jobs as subprocesses.
+- It is a client. It is not part of the engine.
+
+## Hard rules
+- ZERO analytics in the UI. No metric, no P&L, no drawdown, no aggregation is ever computed
+  here — every number displayed is read from a `metrics` / `trades` / `equity` row the engine
+  wrote. If a number you want to show does not exist in DuckDB, STOP: it belongs in core
+  `metrics/` (TASK-20), not in a template or a JS file.
+- The UI NEVER writes to `results/levbt.duckdb`. Read-only connections only. Archive/tag
+  flags go through a core CLI verb, never a direct write.
+- The UI NEVER deletes a run, a parquet file or a snapshot.
+- Jobs are launched ONLY as a validated, typed argv for a whitelisted `levbt` verb.
+  No `shell=True`, no user-supplied string reaching a shell, no arbitrary paths — strategy
+  files must resolve inside the configured strategies dir.
+- Bind 127.0.0.1 only. A non-loopback `--host` is refused unless `--allow-remote` is passed
+  explicitly, and even then there is no auth, so the flag prints a warning.
+- No Docker, no systemd, no Telegram, no exchange keys, no VPS. Windows laptop only.
+- No node/npm build step. Jinja2 templates + HTMX + ECharts, vendored under
+  `src/levbt/ui/static/vendor/` with the version pinned in a README line. No CDN at runtime.
+- Every endpoint answers in < 300 ms on a 10k-run DB. Series are downsampled server-side
+  (LTTB, ≤ 2000 points); trade tables are paginated. Never ship a full table to the browser.
+- Tests never touch the network and never need a browser. API tested with httpx against the
+  app; templates smoke-tested for 200 + expected element ids.
+
+## Two data stores, on purpose
+- `results/levbt.duckdb` = RESULTS, source of truth, engine-written, UI reads read-only.
+- `jobs/jobs.db` (SQLite, WAL) = TELEMETRY: job rows, status, progress, log paths.
+  Ephemeral by definition — deleting it loses no results. It exists because DuckDB permits
+  one writer OR many readers per file: while a sweep writes, no other process can open the
+  results DB at all. Live monitoring must therefore never depend on reading DuckDB.
+- Progress heartbeats are JSONL files under `jobs/`, appended by the core CLI, tailed by the
+  service. Core writes them through `levbt.obs.progress` and imports NOTHING from `levbt.ui`.
+- When DuckDB is locked by a writer: serve the last-good cached snapshot and set
+  `stale=true` so the page shows a banner. Never block, never spin, never error the page.
+
+## Layout
+src/levbt/ui/{app.py, api/, jobs.py, supervisor.py, reader.py, cache.py, templates/, static/}
+src/levbt/obs/progress.py   (core-side, no UI imports)
+jobs/                        (runtime, gitignored, anchored `/jobs/`)

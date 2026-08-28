@@ -1,0 +1,28 @@
+# Runtime artifact dirs (repo root only -- leading slash is load-bearing so that
+# src/levbt/data/ and src/levbt/results/ stay tracked as source packages).
+/data/
+/results/
+/reports/
+/jobs/
+
+# Delivery / local artifacts (not source)
+files.zip
+
+# Secrets
+.env
+
+# Environments
+.venv/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+
+# Tool caches
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.hypothesis/
